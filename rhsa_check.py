@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-rhsa_check.py - Check if CVEs from an RHSA are present/fixed in OSP/RHOSO containers.
+rhsa_check.py - Check if CVEs from an RHSA are present/fixed in OSP/RHOSO/OCP containers.
 
 Usage:
     python3 rhsa_check.py RHSA-2022:0258 --osp 16.2
     python3 rhsa_check.py RHSA-2022:0258 --osp 16.2 --container openstack-nova-compute
     python3 rhsa_check.py RHSA-2024:1234 --rhoso 18.0
+    python3 rhsa_check.py RHSA-2026:1176 --ocp 4.20
 
 The script:
   1. Fetches all CVEs from the given RHSA via Red Hat Security Data API
-  2. For each CVE, checks fix status against the RHEL version mapped to your OSP/RHOSO
+  2. For each CVE, checks fix status against the RHEL version mapped to your OSP/RHOSO/OCP
   3. Identifies which packages are affected
   4. Queries the Red Hat Container Catalog (Pyxis API) to verify if those packages
      exist in the specified container image
@@ -27,7 +28,7 @@ import urllib.error
 import re
 
 # ============================================================================
-# CONFIGURATION: OSP/RHOSO -> RHEL version + container mappings
+# CONFIGURATION: OSP/RHOSO/OCP -> RHEL version + container mappings
 # ============================================================================
 
 VERSION_MAP = {
@@ -43,6 +44,15 @@ VERSION_MAP = {
         "18.0.1": {"rhel": "9.4", "rhel_major": 9, "registry": "registry.access.redhat.com", "repo_prefix": "rhosp-rhel9", "base_container": "openstack-base", "eol": False},
         "18.0.2": {"rhel": "9.4", "rhel_major": 9, "registry": "registry.access.redhat.com", "repo_prefix": "rhosp-rhel9", "base_container": "openstack-base", "eol": False},
         "18.0.3": {"rhel": "9.4", "rhel_major": 9, "registry": "registry.access.redhat.com", "repo_prefix": "rhosp-rhel9", "base_container": "openstack-base", "eol": False},
+    },
+    "ocp": {
+        "4.14": {"rhel": "9.2", "rhel_major": 9, "registry": "registry.redhat.io", "repo_prefix": "openshift4", "base_container": "ose-cli-rhel9", "eol": False},
+        "4.15": {"rhel": "9.2", "rhel_major": 9, "registry": "registry.redhat.io", "repo_prefix": "openshift4", "base_container": "ose-cli-rhel9", "eol": False},
+        "4.16": {"rhel": "9.4", "rhel_major": 9, "registry": "registry.redhat.io", "repo_prefix": "openshift4", "base_container": "ose-cli-rhel9", "eol": False},
+        "4.17": {"rhel": "9.4", "rhel_major": 9, "registry": "registry.redhat.io", "repo_prefix": "openshift4", "base_container": "ose-cli-rhel9", "eol": False},
+        "4.18": {"rhel": "9.4", "rhel_major": 9, "registry": "registry.redhat.io", "repo_prefix": "openshift4", "base_container": "ose-cli-rhel9", "eol": False},
+        "4.19": {"rhel": "9.6", "rhel_major": 9, "registry": "registry.redhat.io", "repo_prefix": "openshift4", "base_container": "ose-cli-rhel9", "eol": False},
+        "4.20": {"rhel": "9.6", "rhel_major": 9, "registry": "registry.redhat.io", "repo_prefix": "openshift4", "base_container": "ose-cli-rhel9", "eol": False},
     },
 }
 
@@ -198,6 +208,25 @@ def matches_osp_version(text, osp_version):
     return False
 
 
+def matches_ocp_version(text, ocp_version):
+    """Check if text matches an OpenShift Container Platform product/CPE for the given OCP version.
+
+    Matches patterns like:
+      - 'Red Hat OpenShift Container Platform 4.17'
+      - 'cpe:/a:redhat:openshift:4.17::el9'
+    """
+    if not text:
+        return False
+    text_lower = text.lower()
+    # CPE match: openshift:4.17
+    if f"openshift:{ocp_version}" in text_lower:
+        return True
+    # Product name match
+    if f"openshift container platform {ocp_version}" in text_lower:
+        return True
+    return False
+
+
 def extract_package_name(pkg_string):
     if not pkg_string:
         return None
@@ -224,7 +253,7 @@ def extract_package_name(pkg_string):
     return pkg_string
 
 
-def analyze_cve(cve_detail, rhel_minor, rhel_major, osp_version=None):
+def analyze_cve(cve_detail, rhel_minor, rhel_major, osp_version=None, ocp_version=None):
     result = {
         "status": "unknown",
         "packages": [],
@@ -245,6 +274,10 @@ def analyze_cve(cve_detail, rhel_minor, rhel_major, osp_version=None):
         if osp_version and matches_osp_version(product, osp_version):
             return True
         if osp_version and matches_osp_version(cpe, osp_version):
+            return True
+        if ocp_version and matches_ocp_version(product, ocp_version):
+            return True
+        if ocp_version and matches_ocp_version(cpe, ocp_version):
             return True
         return False
 
@@ -355,13 +388,14 @@ def print_separator():
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Check if CVEs from an RHSA affect OSP/RHOSO containers.",
+        description="Check if CVEs from an RHSA affect OSP/RHOSO/OCP containers.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
   %(prog)s RHSA-2022:0258 --osp 16.2
   %(prog)s RHSA-2022:0258 --osp 16.2 --container openstack-nova-compute
   %(prog)s RHSA-2024:1234 --rhoso 18.0
+  %(prog)s RHSA-2026:1176 --ocp 4.20
   %(prog)s RHSA-2022:0258 --osp 16.2 --json
         """,
     )
@@ -369,6 +403,7 @@ Examples:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--osp", metavar="VER", help="OSP version (13, 16.1, 16.2, 17.0, 17.1)")
     group.add_argument("--rhoso", metavar="VER", help="RHOSO version (18.0, 18.0.1, etc.)")
+    group.add_argument("--ocp", metavar="VER", help="OCP version (4.14, 4.15, ..., 4.20)")
     parser.add_argument("--container", "-c", metavar="NAME", default=None,
                         help="Container to check (default: openstack-base). Comma-separate for multiple.")
     parser.add_argument("--tag", "-t", metavar="TAG", default=None,
@@ -383,8 +418,10 @@ Examples:
 
     if args.osp:
         product_type, version = "osp", args.osp
-    else:
+    elif args.rhoso:
         product_type, version = "rhoso", args.rhoso
+    else:
+        product_type, version = "ocp", args.ocp
 
     if version not in VERSION_MAP[product_type]:
         print(f"ERROR: Unknown {product_type.upper()} version '{version}'.", file=sys.stderr)
@@ -394,7 +431,12 @@ Examples:
     cfg = VERSION_MAP[product_type][version]
     rhel_minor = cfg["rhel"]
     rhel_major = cfg["rhel_major"]
-    tag = args.tag or version
+    if args.tag:
+        tag = args.tag
+    elif product_type == "ocp":
+        tag = f"v{version}"
+    else:
+        tag = version
 
     if args.no_color:
         for k in STATUS_LABELS:
@@ -409,7 +451,7 @@ Examples:
     # -- Step 1: Fetch CVEs --
     if not args.json_output:
         print_header(f"RHSA Check: {rhsa}")
-        plabel = f"OSP {version}" if product_type == "osp" else f"RHOSO {version}"
+        plabel = {"osp": f"OSP {version}", "rhoso": f"RHOSO {version}", "ocp": f"OCP {version}"}[product_type]
         print(f"  Product:      {plabel}")
         print(f"  RHEL base:    {rhel_minor} (major: {rhel_major})")
         print(f"  Container(s): {', '.join(containers)}")
@@ -443,7 +485,9 @@ Examples:
             print(f"\n  Fetching {cve_id}...")
 
         detail = get_cve_detail(cve_id)
-        analysis = analyze_cve(detail, rhel_minor, rhel_major, osp_version=version)
+        osp_ver = version if product_type in ("osp", "rhoso") else None
+        ocp_ver = version if product_type == "ocp" else None
+        analysis = analyze_cve(detail, rhel_minor, rhel_major, osp_version=osp_ver, ocp_version=ocp_ver)
         analysis["cve_id"] = cve_id
         analysis["severity"] = severity
         analysis["cvss3"] = cve_entry.get("cvss3_score")
@@ -546,7 +590,7 @@ Examples:
     if args.json_output:
         output = {
             "rhsa": rhsa,
-            "product": f"{'OSP' if product_type == 'osp' else 'RHOSO'} {version}",
+            "product": {"osp": f"OSP {version}", "rhoso": f"RHOSO {version}", "ocp": f"OCP {version}"}[product_type],
             "rhel_version": rhel_minor,
             "eol": cfg.get("eol", False),
             "cves": [],
@@ -564,7 +608,7 @@ Examples:
         print(json.dumps(output, indent=2))
     else:
         print_header("SUMMARY")
-        plabel = f"OSP {version}" if product_type == "osp" else f"RHOSO {version}"
+        plabel = {"osp": f"OSP {version}", "rhoso": f"RHOSO {version}", "ocp": f"OCP {version}"}[product_type]
         print(f"  Advisory: {rhsa}")
         print(f"  Product:  {plabel} (RHEL {rhel_minor})")
         print()
